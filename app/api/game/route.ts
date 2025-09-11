@@ -4,6 +4,7 @@ import { z } from "zod";
 import axios from "axios";
 import { quizCreationSchema } from "@/app/schemas/form/quiz";
 import { getAuthSession } from "@/lib/nextAuth";
+import { generateQuestions } from "@/lib/gemini";
 
 
 export async function POST(req: Request, res: Response) {
@@ -42,14 +43,22 @@ export async function POST(req: Request, res: Response) {
       },
     });
 
-    const { data } = await axios.post(
-      `${process.env.API_URL as string}/api/questions`,
-      {
-        amount,
-        topic,
-        type,
-      }
+    // Generate questions directly to avoid external HTTP dependency
+    const systemPrompt =
+      type === "mcq"
+        ? "You are a helpful AI that generates multiple choice questions (MCQ). Each question must have exactly 3 options and 1 correct answer. Each option and answer must be max 15 words."
+        : "You are a helpful AI that generates open-ended questions with short answers (max 15 words).";
+
+    const userPrompt = Array.from({ length: amount }, () =>
+      `Generate a challenging ${type} question about ${topic}.`
     );
+
+    const generated = await generateQuestions(
+      systemPrompt,
+      userPrompt,
+      type === "mcq"
+    );
+    const data = { questions: generated } as const;
 
     if (!data?.questions || data.questions.length === 0) {
       // cleanup created game and revert topic count increment
@@ -92,7 +101,7 @@ export async function POST(req: Request, res: Response) {
           answer: question.answer,
           options: JSON.stringify(options),
           gameId: game.id,
-          questionType: "mcq",
+          questionType: "mcq" as any,
         };
       });
 
@@ -117,7 +126,7 @@ export async function POST(req: Request, res: Response) {
         question: question.question,
         answer: question.answer,
         gameId: game.id,
-        questionType: "open_ended",
+        questionType: "open_ended" as any,
       }));
       if (openData.length === 0) {
         await prisma.game.delete({ where: { id: game.id } });
